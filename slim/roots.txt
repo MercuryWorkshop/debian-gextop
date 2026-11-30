@@ -47,3 +47,30 @@ fonts-dejavu-core
 dmz-cursor-theme
 # time zones (the visitor's, as the KDE image sets it)
 tzdata
+# command-line essentials: fetching, archives, editing, remote access,
+# processes (ours, built for wasm32; ca-certificates is Debian's data)
+curl
+wget
+ca-certificates
+nano
+less
+file
+unzip
+zip
+xz-utils
+bzip2
+zstd
+git
+openssh-client
+rsync
+netcat-openbsd
+xxd
+jq
+htop
+tree
+psmisc
+procps
+# gex's GL driver, for our programs and (gex-gl for arm64, the last pool:
+# build-wasm32.sh) Debian's arm64 ones, so apt never installs Debian's
+# libgl1 in its place
+gex-gl

@@ -15,7 +15,10 @@ server: the runtime brings pid 1 and the X server.
 - D-Bus: the system bus and the session bus launcher.
 - X11 clients' basics: libX11, libxcb, libXau, libXdmcp, libXext, libXrender,
   libXi, libXrandr, libXfixes, libXcursor; xkb-data; fontconfig with DejaVu;
-  the DMZ cursor theme.
+  the DMZ cursor theme (the default), and the `gex` cursor theme
+  (`/usr/share/icons/gex`, and as `default` in `/usr/share/gex/cursors`),
+  which a page with the runtime's `hostCursors` selects: every image a
+  marker the compositor shows as the browser's own cursor of that name.
 - `root`, and `user` (uid 1000, home `/home/user`). `/tmp` is 1777; `/run`,
   `/dev`, `/proc` and `/sys` are empty directories.
 - No documentation or translations (dpkg path-exclude, which the image

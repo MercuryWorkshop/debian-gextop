@@ -168,6 +168,10 @@ def soname_of(lib, major):
     return f'{lib}.so.{major}' if major else f'{lib}.so'
 
 
+def multi_arch(deb):
+    return subprocess.run(['dpkg-deb', '-f', deb, 'Multi-Arch'], capture_output=True, text=True).stdout.strip()
+
+
 def main():
     out, pools = sys.argv[1], sys.argv[2:]
     if not pools:
@@ -176,9 +180,13 @@ def main():
     for p in pools:
         for d in sorted(glob.glob(os.path.join(p, '*.deb'))):
             n = os.path.basename(d).split('_')[0]
-            debs.pop(n, None)
-            others.pop(n, None)
-            (debs if d.endswith(f'_{ARCH}.deb') else others)[n] = os.path.realpath(d)
+            mine, theirs = (debs, others) if d.endswith(f'_{ARCH}.deb') else (others, debs)
+            # (another architecture's copy goes too, unless the two are a
+            # Multi-Arch: same pair, installed side by side: gex-gl for
+            # arm64 beside ours)
+            if n in theirs and not (multi_arch(d) == 'same' == multi_arch(theirs[n])):
+                theirs.pop(n)
+            mine[n] = os.path.realpath(d)
     # (another architecture's, as they are)
     os.makedirs(out, exist_ok=True)
     for d in others.values():

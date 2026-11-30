@@ -1,0 +1,21 @@
+Packaging (debian/rules), as a source change: the rules move es2gears_wayland
+into its packages unconditionally on Linux; built without Wayland (cuts.txt:
+no libdecor) it is not there, so the move is skipped when it is missing.
+
+--- a/debian/rules
++++ b/debian/rules
+@@ -45,8 +45,10 @@
+ 	dh_install
+ 
+   ifeq ($(DEB_HOST_ARCH_OS), linux)
+-	mv debian/tmp/usr/bin/es2gears_wayland \
+-		debian/mesa-utils/usr/bin
+-	mv debian/tmp/usr/bin/es2gears_wayland.* \
+-		debian/mesa-utils-bin/usr/bin
++	if [ -e debian/tmp/usr/bin/es2gears_wayland ]; then \
++		mv debian/tmp/usr/bin/es2gears_wayland \
++			debian/mesa-utils/usr/bin; \
++		mv debian/tmp/usr/bin/es2gears_wayland.* \
++			debian/mesa-utils-bin/usr/bin; \
++	fi
+   endif

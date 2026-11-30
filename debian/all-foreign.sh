@@ -19,6 +19,42 @@
 # --status: dpkg's database only, with the names the last full run found
 # (dpkg's hook: the indexes are as apt update left them)
 set -u
+# The run after an update holds dpkg's locks, as an install does, for the
+# whole run: it rewrites dpkg's database and apt's view of it (the twins'
+# versions and pins), and an install started meanwhile (apt-get install
+# right after the first update's lists appear) planned on the old ones and
+# was left with a broken pair. apt-get install waits for the locks
+# (DPkg::Lock::Timeout). fcntl locks are a process's own, so one an
+# ancestor holds is not waited for (it is this run's, and the child would
+# wait for its parent forever); --status runs inside an install, which holds
+# them, and a run on an image's tree (ROOT) needs none. Taken by perl
+# (perl-base, which every image has), which runs the rest as its child and
+# holds them until it ends (not through an exec: gex's exec drops a
+# process's fcntl locks).
+if [ $# -eq 0 ] && [ -z "${GEX_ALL_FOREIGN_LOCKED:-}" ] && command -v perl >/dev/null 2>&1; then
+    GEX_ALL_FOREIGN_LOCKED=1 exec perl -e '
+use Fcntl qw(O_RDWR O_CREAT F_GETLK F_SETLKW F_WRLCK F_UNLCK SEEK_SET);
+sub ancestor { my $p = shift; my $q = getppid();
+    while ($q > 1) { return 1 if $q == $p;
+        open(my $s, "<", "/proc/$q/stat") or return 0; my $l = <$s>;
+        $l =~ /\) \S+ (\d+)/ or return 0; $q = $1 } return 0 }
+our @held;
+for my $f ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock") {
+    sysopen(my $h, $f, O_RDWR | O_CREAT, 0640) or next;
+    # struct flock: l_type, l_whence, l_start, l_len (off_t), l_pid
+    my $fl = pack("s s x28", F_WRLCK, SEEK_SET);
+    my $q = $fl;
+    if (fcntl($h, F_GETLK, $q)) {
+        my ($t, $pid) = unpack("s x22 l", $q);
+        next if $t != F_UNLCK && ancestor($pid);
+    }
+    fcntl($h, F_SETLKW, $fl) or warn "all-foreign: no lock on $f: $!\n";
+    push @held, $h;
+}
+system("/bin/sh", @ARGV);
+exit($? == -1 ? 127 : $? & 127 ? 128 + ($? & 127) : $? >> 8);
+' "$0"
+fi
 only_status=
 [ "${1:-}" = --status ] && { only_status=1; shift; }
 R=${1:-}

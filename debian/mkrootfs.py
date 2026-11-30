@@ -328,6 +328,16 @@ def installable_ours(ours, pkgs, provides):
         left = keep
 
 
+def twin_deb(cache, found, name, ver):
+    """Debian's arm64 build of NAME at version VER: from FOUND (its stanzas
+    in the indexes), the cache's pool, or snapshot.debian.org; or None."""
+    p = next((p for p in found if p['Version'] == ver), None)
+    if p:
+        return debfetch.fetch(cache, p)
+    deb = os.path.join(cache, 'pool', f'{name}_{ver.split(":")[-1]}_{NATIVE}.deb')
+    return deb if os.path.exists(deb) else debfetch.fetch_snapshot(cache, name, ver, NATIVE)
+
+
 def twins(cache, ours):
     """Debian's arm64 build of every Multi-Arch: same library of ours, at
     our version, for the image's repository. apt installs a Multi-Arch:
@@ -375,16 +385,10 @@ def twins(cache, ours):
         found = [p for p in (i.get(name) for i in indexes) if p and p['Architecture'] == NATIVE]
         if not found:
             continue  # no arm64 build in Debian: nothing installs beside it
-        p = next((p for p in found if p['Version'] == ver), None)
-        if p:
-            deb = debfetch.fetch(cache, p)
-        else:
-            deb = os.path.join(cache, 'pool', f'{name}_{ver.split(":")[-1]}_{NATIVE}.deb')
-            if not os.path.exists(deb):
-                deb = debfetch.fetch_snapshot(cache, name, ver, NATIVE)
-            if not deb:
-                missing.append(f'{name} {ver} (Debian has {found[0]["Version"]})')
-                continue
+        deb = twin_deb(cache, found, name, ver)
+        if not deb:
+            missing.append(f'{name} {ver} (Debian has {found[0]["Version"]})')
+            continue
         out.append((deb, dict(control(deb), _copy=True)))
     if missing:
         sys.exit('no Debian arm64 build at our version of these Multi-Arch: same libraries '
@@ -783,6 +787,8 @@ def main():
                     help="offer apt every one of ours, their .debs copied into the image's repository (otherwise only the image's own)")
     ap.add_argument('--apt-notes', default='',
                     help="what apt says of a package an install brings in (apt hooks, apt-note.sh)")
+    ap.add_argument('--twin-versions', action='store_true',
+                    help="Debian's arm64 copy of a library of ours in the image at our version (the twin)")
     ap.add_argument('--native-ours', action='store_true',
                     help="dpkg's and apt's own architecture is ours (musl-linux-wasm32), Debian's the foreign one")
     ap.add_argument('--arch', default='arm64',
@@ -926,6 +932,20 @@ def main():
                 print(f'{n} {pkgs[n].get("Source", n).split(" ")[0]}')
         return
     native = [(debfetch.fetch(a.cache, pkgs[n]), pkgs[n]) for n in order]
+    if a.twin_versions:
+        # Debian's arm64 copy of a library of ours (Multi-Arch: same) at
+        # our version, as the repository's twin: dpkg configures the two
+        # only at one version
+        ver_of = {c['Package']: c['Version'] for _, c in image_ours
+                  if c['Architecture'] == OURS_ARCH and c.get('Multi-Arch') == 'same'}
+        sec = debfetch.packages(a.cache, f'{SUITE}-security', NATIVE)[0]
+        for i, (deb, p) in enumerate(native):
+            n, v = p['Package'], ver_of.get(p['Package'])
+            if v and p.get('Multi-Arch') == 'same' and p['Version'] != v:
+                twin = twin_deb(a.cache, [q for q in (pkgs.get(n), sec.get(n)) if q], n, v)
+                if not twin:
+                    sys.exit(f'{n}: no Debian {NATIVE} build at our version {v} (Debian has {p["Version"]})')
+                native[i] = (twin, control(twin))
     print(f'{len(native)} Debian packages, {len(image_ours)} of ours', file=sys.stderr)
 
     root = a.out

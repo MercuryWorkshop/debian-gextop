@@ -9,7 +9,8 @@
 #   slim/build-wasm32.sh OUT_DIR POOL...
 #
 # POOL, DEB_CACHE, GEXCC_PREFIX, REPO_URL and OURS_FOR as
-# kde/build-wasm32.sh. Output: OUT_DIR/tree and OUT_DIR/debian-slim.tar.
+# kde/build-wasm32.sh; GEX_SRC, gex's checkout, for gex-gl's arm64 build (the
+# gex-gl for arm64 below). Output: OUT_DIR/tree and OUT_DIR/debian-slim.tar.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
@@ -22,6 +23,17 @@ shift
 [ $# -gt 0 ] || { echo "usage: $0 OUT_DIR POOL..." >&2; exit 2; }
 CACHE=${DEB_CACHE:-${OUT_DIR:-$ROOT/out}/deb}
 mkdir -p "$O" "$CACHE"
+# gex's GL driver for Debian's arm64 programs (gex-gl for arm64,
+# debian/cross/gl-provider-arm64.sh), from GEX_SRC, as the last pool: the
+# image has it beside the wasm32 one (roots.txt), and its repository too,
+# so apt never puts Debian's arm64 libgl1 in its place
+if [ -n "${GEX_SRC:-}" ]; then
+    rm -rf "$O/gl"
+    bash "$ROOT/debian/cross/gl-provider-arm64.sh" "$GEX_SRC" "$O/gl" >/dev/null
+    set -- "$@" "$O/gl/debs"
+fi
+ls "$@" | grep -q '^gex-gl_.*_arm64\.deb$' || {
+    echo "slim/build-wasm32.sh: no pool has gex-gl for arm64: set GEX_SRC (gex's checkout) to build it" >&2; exit 1; }
 # The pools' packages, each with the library Depends its cross build could
 # not compute (debian/shlibdeps.py: links to the originals where nothing is
 # added)
@@ -29,13 +41,16 @@ rm -rf "$O/pool"
 python3 -I "$ROOT/debian/shlibdeps.py" "$O/pool" "$@"
 roots=$(grep -v '^#' "$HERE/roots.txt" | grep . | paste -sd,)
 leave=$(grep -v '^#' "$HERE/leave-out.txt" | cut -d'|' -f1 | awk 'NF {print $1}' | paste -sd,)
-python3 -I "$ROOT/debian/mkrootfs.py" --pool "$O/pool" --cache "$CACHE" --out "$O/tree" --extra "$roots" --ours-closure --native-ours --apt-notes "$ROOT/kde/apt-notes.txt" --leave-out "$leave" ${OURS_FOR:+--ours-for "$OURS_FOR"} ${REPO_URL:+--repo-url "$REPO_URL" --repo-out "$O/repo"}
+python3 -I "$ROOT/debian/mkrootfs.py" --pool "$O/pool" --cache "$CACHE" --out "$O/tree" --extra "$roots" --ours-closure --native-ours --twin-versions --apt-notes "$ROOT/kde/apt-notes.txt" --leave-out "$leave" ${OURS_FOR:+--ours-for "$OURS_FOR"} ${REPO_URL:+--repo-url "$REPO_URL" --repo-out "$O/repo"}
 if [ -n "${GEXCC_PREFIX:-}" ]; then
     mkdir -p "$O/tree/usr/lib/wasm32-linux-musl"
     cp "$GEXCC_PREFIX/sysroot/lib/libc.so" "$O/tree/usr/lib/wasm32-linux-musl/libc.so"
 fi
 ex=; [ -L "$O/tree/bin" ] && ex=--exclude=./bin
 tar -C "$HERE/overlay" $ex -cf - . | tar -C "$O/tree" --keep-directory-symlink -xf -
+# The gex cursor theme (gex-cursors/make-gex-cursors.py): not the default
+# theme; a page with host cursors on selects it (XCURSOR_THEME, XCURSOR_PATH)
+python3 -I "$HERE/gex-cursors/make-gex-cursors.py" "$O/tree"
 # fail-safe maintainer scripts, apt-heal, no py3compile (debian/apt-hooks.sh)
 sh "$ROOT/debian/apt-hooks.sh" "$O/tree"
 # apt installs anything, whatever it costs ours (slim/apt-anyway.sh)

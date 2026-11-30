@@ -548,3 +548,44 @@ gwenview  cut libkdcrawqt6-dev | libkdcraw builds its Qt 5 and Qt 6 versions tog
 discount  env DEB_CFLAGS_MAINT_APPEND=-Wno-error=implicit-int | its option parser is K&R C with an undeclared (implicit int) parameter, an error since clang 16; the archive's build predates that | nothing
 xorg-server headers xserver-xorg-dev     | the X server's SDK, for the Mouse KCM's X11 backend and kapplymousetheme (startplasma-x11 sets the cursor theme with it): only its headers are used, and the server itself is not built (the page's X server is Xwayland) | nothing
 mesa       headers mesa-common-dev       | the GL headers the X server's SDK depends on; gex's libGL is the target's GL (Mesa is not built for the session) | nothing
+# the slim image's command-line tools (gextop)
+zip       make CC=wasm32-linux-musl-gcc   | debian/rules sets CC = gcc, the build machine's | nothing
+rsync     cut python3-cmarkgfm            | the manual pages' Markdown renderer (Build-Depends, not :native-marked), not in the chroot; nodoc builds no manual | nothing (no manual pages: the image has none)
+lsof      cut netcat-openbsd              | its tests' (Build-Depends without <!nocheck>), not in the chroot; nocheck runs none | nothing
+iputils   cut iproute2                    | its tests' (Build-Depends without <!nocheck>), not in the chroot; nocheck runs none | nothing
+iproute2  cut libbpf-dev                  | eBPF programs for tc and ip (libbpf, libelf), which gex's kernel has none of | `ip link set ... xdp`, tc's bpf filters and actions
+iproute2  cut libelf-dev                  | as above | as above
+iproute2  cut libatm1-dev                 | ATM: tc's atm qdisc (linux-atm), no ATM device in gex | tc's atm qdisc
+iproute2  cut libxtables-dev              | tc's xt/ipt action (iptables' libxtables, with libnftnl, libnetfilter-conntrack...), no netfilter in gex | tc's xt action
+iproute2  cut libnsl-dev                  | NIS lookups (libnsl) for arpd's host names | nothing (arpd prints addresses)
+openssh   profile pkg.openssh.nognome     | ssh-askpass-gnome (GTK 3), no desktop in the slim image | ssh-askpass-gnome
+openssh   cut libfido2-dev                | FIDO security keys (libfido2, libcbor, libudev hidraw), no USB device in gex | sk-* keys (ed25519-sk, ecdsa-sk)
+openssh   cut libwtmpdb-dev               | wtmpdb logins for sshd (wtmpdb not built for wasm32) | sshd's wtmpdb records (it writes no wtmp)
+openssh   cut dh-runit                    | the runit service of openssh-server, not in the chroot | openssh-server's runit service file
+openssh   env PERL5LIB=@CROSS@/perl:$PERL5LIB | as above: the rules' `dh --with=runit` loads perl/Debian/Debhelper/Sequence/runit.pm, an empty addon | as above
+openssh   autoconf with_kerberos5=no      | GSSAPI through krb5-config, a script of the target's krb5 the build cannot run (as libgit2) | Kerberos (GSSAPI) authentication in ssh and sshd
+openssh   autoconf with_wtmpdb=no         | as the wtmpdb cut above | as above
+openssh   autoconf with_security_key_builtin=no | as the libfido2 cut above | as above
+openssh   drop openssh-tests              | the regression tests' programs, nothing runs them in the image | openssh-tests
+vim       make VARIANTS=vim-tiny vim-basic | the GUI and interpreter variants (vim-gtk3, vim-motif, vim-nox) pull GTK 3, Motif, Lua, Ruby, Python and Tcl; xxd comes from vim-basic's tree | vim-gtk3, vim-motif, vim-nox (vim itself is CC's)
+vim       drop vim-gtk3                   | as above | as above
+vim       drop vim-motif                  | as above | as above
+vim       drop vim-nox                    | as above | as above
+vim       profile pkg.vim.noruby          | as above | as above
+vim       cut libgtk-3-dev                | as above | as above
+vim       cut libmotif-dev                | as above | as above
+vim       cut liblua5.1-dev               | as above | as above
+vim       cut lua5.1                      | as above | as above
+vim       cut libsodium-dev               | as above (vim's sodium encryption, xchacha20) | `:set cm=xchacha20` in the vim this builds
+netcat-openbsd patch 01-b64-ntop-musl.patch | a missing port: the HTTP proxy's Basic authentication calls b64_ntop, glibc's libresolv's, which musl lacks (wasm-ld: undefined symbol) | nothing
+lsof      cut libtirpc-dev                | RPC port-mapper names for RPC sockets (libtirpc, whose sources need BSD's sys/queue.h, which musl has not) | lsof's +M (portmapper registrations); no RPC services run in gex
+netcat-openbsd profile !nodoc             | debian/rules renames the installed manual page (nc.1), which nodoc leaves out, and stops without it | nothing
+mesa-demos meson gles1=disabled               | gex-gl's libGLESv1_CM has no glFrustumf (wasm-ld: undefined symbol in eglfbdev); none of the GLES 1 demos is in Debian's packages | nothing
+iputils   meson USE_IDN=false              | with libidn2, ping passes glibc's AI_IDN to getaddrinfo, a flag musl does not have, which refuses it (ping: Invalid flags) | international domain names in ping and tracepath (ASCII names and addresses work)
+mesa-demos meson glut=disabled                | the GLUT demos and tests (several hundred programs, none in Debian's packages: mesa-utils is the GLX, EGL, GLES 2 and Vulkan ones), each a ~4 min link here | nothing
+mesa-demos cut libdecor-0-dev             | the Wayland demos' window decorations: libdecor-0 needs pango and cairo's -dev packages, not built for wasm32; the page's display is X11 | the Wayland demos (eglgears_wayland, egltri_wayland, es2gears_wayland)
+mesa-demos meson wayland=disabled         | as above: meson requires libdecor once Wayland is on | as above
+mesa-demos exclude _wayland               | as above: debian's .install files list the Wayland demos | as above
+mesa-demos patch 01-wayland-optional.patch | as above: debian/rules moves es2gears_wayland unconditionally | as above
+mesa-demos exclude eglkms                 | the KMS demo, which builds here because gex-gl's GBM headers are there (Debian's build has no GBM and so no eglkms) and no package lists | nothing (no KMS device in gex)
+btop      env DEB_CXXFLAGS_MAINT_APPEND=-DFMT_CONSTEVAL= | its bundled fmt 10.0's format strings are consteval, which this clang refuses inside fmt's own format-inl.h (not a constant expression); fmt without consteval checks them at run time | compile-time format string checks

@@ -53,22 +53,7 @@ for so in libGLESv2.so.2 libEGL.so.1 libGL.so.1 libOpenGL.so.0 libGLX.so.0 libGL
     ln -sf "$so" "$D/${so%.so.*}.so"
 done
 # GBM: every function of gbm.h, none with a device behind it
-python3 -I - "$T/dev/usr/include/gbm.h" "$T/gbm.c" <<'PY'
-import re, sys
-h = open(sys.argv[1]).read()
-h = re.sub(r'/\*.*?\*/', '', h, flags=re.S)
-out = ['#include <gbm.h>', '#include <stddef.h>']
-for m in re.finditer(r'\n([A-Za-z_][\w \*]*?[\s\*])(gbm_\w+)\s*\(([^;{]*?)\)\s*;', h):
-    ret, name, args = m.group(1).strip(), m.group(2), m.group(3).strip()
-    if 'typedef' in ret:
-        continue
-    # parameters stay as gbm.h writes them (an unnamed one is fine in C23)
-    named = [args or 'void']
-    body = ('' if ret == 'void' else 'return NULL;' if '*' in ret
-            else f'{ret} r = {{0}}; return r;' if ret.split()[0] in ('union', 'struct') else 'return 0;')
-    out.append(f'{ret} {name}({", ".join(named) or "void"}) {{ {body} }}')
-open(sys.argv[2], 'w').write('\n'.join(out) + '\n')
-PY
+python3 -I "$HERE/gbm-stub.py" "$T/dev/usr/include/gbm.h" "$T/gbm.c"
 GEXCC_SHARED=1 "$P/bin/gexcc" -shared -fPIC -O2 -std=c23 -I"$T/dev/usr/include" -o "$L/libgbm.so.1" -Wl,-soname,libgbm.so.1 "$T/gbm.c"
 ln -sf libgbm.so.1 "$D/libgbm.so"
 names="libgl1, libgles2, libgles1, libegl1, libopengl0, libglx0, libglvnd0, libgbm1"

@@ -1,0 +1,42 @@
+A missing port (source): the HTTP proxy's Basic authentication encodes with
+b64_ntop, which glibc's libresolv has and musl does not; socks.c gets its own
+where the C library is not glibc.
+
+--- a/socks.c
++++ b/socks.c
+@@ -41,6 +41,35 @@
+ #include <bsd/readpassphrase.h>
+ #include "atomicio.h"
+ 
++#ifndef __GLIBC__
++/* glibc's libresolv has b64_ntop; musl has none */
++static int
++b64_ntop(const unsigned char *src, size_t len, char *dst, size_t size)
++{
++	static const char b64[] =
++	    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++	size_t i, o = 0;
++
++	for (i = 0; i < len; i += 3) {
++		unsigned int v = src[i] << 16;
++		if (i + 1 < len)
++			v |= src[i + 1] << 8;
++		if (i + 2 < len)
++			v |= src[i + 2];
++		if (o + 4 >= size)
++			return -1;
++		dst[o++] = b64[(v >> 18) & 63];
++		dst[o++] = b64[(v >> 12) & 63];
++		dst[o++] = i + 1 < len ? b64[(v >> 6) & 63] : '=';
++		dst[o++] = i + 2 < len ? b64[v & 63] : '=';
++	}
++	if (o >= size)
++		return -1;
++	dst[o] = '\0';
++	return (int)o;
++}
++#endif
++
+ #define SOCKS_PORT	"1080"
+ #define HTTP_PROXY_PORT	"3128"
+ #define HTTP_MAXHDRS	64

@@ -28,3 +28,14 @@ Pin-Priority: 900
 PIN
 # the twins' pins are all-foreign's to write, at Debian's newest version
 # where that is the later (it rewrites them after each apt update)
+# The one exception: gex's GL driver for arm64 (gex-gl, arm64) is never
+# replaced. Debian's arm64 libgl1, libegl1 and the rest it provides would
+# find no GLX on gex's X server; with them refused an arm64 program's
+# dependency on them is met by gex-gl.
+gl=$(awk -v RS= '/^Package: gex-gl\n/ && /\nArchitecture: arm64\n/' "$T/var/lib/dpkg/status" |
+    sed -n 's/^Provides: //p' | tr ',' '\n' | awk 'NF {printf "%s%s:arm64", s, $1; s=" "}')
+if [ -n "$gl" ]; then
+    printf '%s\n' "# gex-gl for arm64 stands in for these: Debian's are never installed" \
+        "# (slim/apt-anyway.sh)" "Package: $gl" 'Pin: release *' 'Pin-Priority: -1' \
+        > "$T/etc/apt/preferences.d/gex-gl"
+fi
