@@ -21,7 +21,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(realpath "${1:?GEX_SRC}"); P=$(realpath "${2:?GEXCC_PREFIX}"); W=$(realpath -m "${3:?WORK}")
 CACHE=${DEB_CACHE:-$W/deb}
 MA=wasm32-linux-musl
-VER=1.0~gex1
+VER=1.0~gex2
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$W/debs" "$T/hdr" "$T/lib/DEBIAN" "$T/dev/DEBIAN"
 L=$T/lib/usr/lib/$MA D=$T/dev/usr/lib/$MA

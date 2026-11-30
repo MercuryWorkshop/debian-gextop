@@ -16,7 +16,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(realpath "${1:?GEX_SRC}"); W=$(realpath -m "${2:?WORK}")
-VER=1.0~gex1  # gl-provider.sh's: a Multi-Arch: same pair has one version
+VER=1.0~gex2  # gl-provider.sh's: a Multi-Arch: same pair has one version
 MA=aarch64-linux-gnu
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 CC=${AARCH64_CC:-}
