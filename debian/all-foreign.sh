@@ -19,40 +19,117 @@
 # --status: dpkg's database only, with the names the last full run found
 # (dpkg's hook: the indexes are as apt update left them)
 set -u
-# The run after an update holds dpkg's locks, as an install does, for the
-# whole run: it rewrites dpkg's database and apt's view of it (the twins'
-# versions and pins), and an install started meanwhile (apt-get install
-# right after the first update's lists appear) planned on the old ones and
-# was left with a broken pair. apt-get install waits for the locks
-# (DPkg::Lock::Timeout). fcntl locks are a process's own, so one an
-# ancestor holds is not waited for (it is this run's, and the child would
-# wait for its parent forever); --status runs inside an install, which holds
-# them, and a run on an image's tree (ROOT) needs none. Taken by perl
-# (perl-base, which every image has), which runs the rest as its child and
-# holds them until it ends (not through an exec: gex's exec drops a
-# process's fcntl locks).
-if [ $# -eq 0 ] && [ -z "${GEX_ALL_FOREIGN_LOCKED:-}" ] && command -v perl >/dev/null 2>&1; then
-    GEX_ALL_FOREIGN_LOCKED=1 exec perl -e '
+# The run after an update holds dpkg's locks, as an install does, from
+# before apt changes its lists until the rewrite below is done: it rewrites
+# dpkg's database and apt's view of it (the twins' versions and pins), and
+# an install that planned on the new lists with the old pins, or on either
+# with the rewrite half done, was left with a broken pair ("Breaks"). An
+# install waits for the locks (DPkg::Lock::Timeout).
+#
+#   all-foreign --hold      APT::Update::Pre-Invoke (after apt-heal, which
+#                           runs dpkg): a holder takes the locks and stays
+#   all-foreign             APT::Update::Post-Invoke-Success: the holder
+#                           runs the rewrite (this script) and lets go
+#   all-foreign --release   APT::Update::Post-Invoke (also after a failed
+#                           update): the holder lets go
+#
+# The holder also lets go when the apt that started it ends. Without a
+# holder (an update with no Pre-Invoke hook) the Post-Invoke-Success run
+# takes the locks itself. fcntl locks are a process's own, so one an
+# ancestor holds is not waited for (an update run from inside an install:
+# it would wait for its own parent forever); --status runs inside an
+# install, which holds them, and a run on an image's tree (ROOT) needs
+# none. Taken by perl (perl-base, which every image has), which runs the
+# rest as its child (not through an exec: gex's exec dropped a process's
+# fcntl locks before gex 416a8577).
+GEX_HOLD=/var/lib/gex/hold
+gex_lock_pl='
 use Fcntl qw(O_RDWR O_CREAT F_GETLK F_SETLKW F_WRLCK F_UNLCK SEEK_SET);
+sub stat_of { open(my $s, "<", "/proc/$_[0]/stat") or return; my $l = <$s>;
+    $l =~ /^\d+ \((.*)\) \S+ (\d+)/ or return; return ($2, $1) }
 sub ancestor { my $p = shift; my $q = getppid();
-    while ($q > 1) { return 1 if $q == $p;
-        open(my $s, "<", "/proc/$q/stat") or return 0; my $l = <$s>;
-        $l =~ /\) \S+ (\d+)/ or return 0; $q = $1 } return 0 }
-our @held;
-for my $f ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock") {
-    sysopen(my $h, $f, O_RDWR | O_CREAT, 0640) or next;
-    # struct flock: l_type, l_whence, l_start, l_len (off_t), l_pid
-    my $fl = pack("s s x28", F_WRLCK, SEEK_SET);
-    my $q = $fl;
-    if (fcntl($h, F_GETLK, $q)) {
-        my ($t, $pid) = unpack("s x22 l", $q);
-        next if $t != F_UNLCK && ancestor($pid);
+    while ($q > 1) { return 1 if $q == $p; ($q) = stat_of($q); $q or return 0 } return 0 }
+sub lock_dpkg { my @held;
+    for my $f ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock") {
+        sysopen(my $h, $f, O_RDWR | O_CREAT, 0640) or next;
+        # struct flock: l_type, l_whence, l_start, l_len (off_t), l_pid
+        my $fl = pack("s s x28", F_WRLCK, SEEK_SET);
+        my $q = $fl;
+        if (fcntl($h, F_GETLK, $q)) {
+            my ($t, $pid) = unpack("s x22 l", $q);
+            next if $t != F_UNLCK && ancestor($pid);
+        }
+        fcntl($h, F_SETLKW, $fl) or warn "all-foreign: no lock on $f: $!\n";
+        push @held, $h;
     }
-    fcntl($h, F_SETLKW, $fl) or warn "all-foreign: no lock on $f: $!\n";
-    push @held, $h;
+    return @held }
+sub status { my $s = shift; $s == -1 ? 127 : $s & 127 ? 128 + ($s & 127) : $s >> 8 }
+'
+gex_holder_alive() {
+    [ -f "$GEX_HOLD.pid" ] && [ -d "/proc/$(cat "$GEX_HOLD.pid" 2>/dev/null)" ]
 }
+if [ "${1:-}" = --hold ] && [ $# -eq 1 ] && command -v perl >/dev/null 2>&1; then
+    mkdir -p /var/lib/gex
+    rm -f "$GEX_HOLD.pid" "$GEX_HOLD.cmd" "$GEX_HOLD.rc"
+    exec perl -e "$gex_lock_pl"'
+my ($script, $hold) = @ARGV;
+# the apt that runs this hook (the outermost: apt forks a copy of itself
+# to run each hook): the holder lets go when it ends
+my ($apt, $q) = (0, getppid());
+while ($q > 1) { my ($pp, $comm) = stat_of($q); last unless $pp; $apt = $q if $comm =~ /^apt/; $q = $pp }
+pipe(my $r, my $w) or die "all-foreign: $!\n";
+my $pid = fork() // die "all-foreign: $!\n";
+if ($pid) { close $w; <$r>; exit 0 }
+close $r;
+my @held = lock_dpkg();   # (the parent, waiting, is still an ancestor)
+POSIX::setsid() if eval { require POSIX };
+open(STDIN, "<", "/dev/null"); open(STDOUT, ">", "/dev/null"); open(STDERR, ">", "/dev/null");
+{ open(my $f, ">", "$hold.pid.new") or die; print $f "$$\n"; close $f; rename("$hold.pid.new", "$hold.pid") }
+print $w "held\n"; close $w;
+my $start = time;
+while (1) {
+    if (open(my $c, "<", "$hold.cmd")) {
+        my $cmd = <$c> // ""; close $c; unlink "$hold.cmd";
+        if ($cmd =~ /^run/) {
+            $ENV{GEX_ALL_FOREIGN_LOCKED} = 1;
+            my $rc = status(system("/bin/sh", $script));
+            open(my $f, ">", "$hold.rc.new"); print $f "$rc\n"; close $f;
+            rename("$hold.rc.new", "$hold.rc"); unlink "$hold.pid";
+            exit 0;
+        }
+        last if $cmd =~ /^release/;
+    }
+    last if $apt ? !-d "/proc/$apt" : time - $start > 3600;
+    select(undef, undef, undef, 0.2);
+}
+unlink "$hold.pid";
+' "$0" "$GEX_HOLD"
+fi
+if [ "${1:-}" = --hold ]; then exit 0; fi
+if [ "${1:-}" = --release ]; then
+    if gex_holder_alive; then
+        echo release > "$GEX_HOLD.cmd.new" && mv -f "$GEX_HOLD.cmd.new" "$GEX_HOLD.cmd"
+        i=0; while gex_holder_alive && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    fi
+    rm -f "$GEX_HOLD.cmd" "$GEX_HOLD.rc"
+    exit 0
+fi
+if [ $# -eq 0 ] && [ -z "${GEX_ALL_FOREIGN_LOCKED:-}" ] && gex_holder_alive; then
+    # the holder runs it, with the locks it has held since before the update
+    rm -f "$GEX_HOLD.rc"
+    echo run > "$GEX_HOLD.cmd.new" && mv -f "$GEX_HOLD.cmd.new" "$GEX_HOLD.cmd"
+    while [ ! -f "$GEX_HOLD.rc" ] && gex_holder_alive; do sleep 0.2; done
+    if [ -f "$GEX_HOLD.rc" ]; then
+        rc=$(cat "$GEX_HOLD.rc"); rm -f "$GEX_HOLD.rc"
+        exit "${rc:-1}"
+    fi
+    # (the holder ended without running it: run it here)
+fi
+if [ $# -eq 0 ] && [ -z "${GEX_ALL_FOREIGN_LOCKED:-}" ] && command -v perl >/dev/null 2>&1; then
+    GEX_ALL_FOREIGN_LOCKED=1 exec perl -e "$gex_lock_pl"'
+my @held = lock_dpkg();
 system("/bin/sh", @ARGV);
-exit($? == -1 ? 127 : $? & 127 ? 128 + ($? & 127) : $? >> 8);
+exit(status($?));
 ' "$0"
 fi
 only_status=

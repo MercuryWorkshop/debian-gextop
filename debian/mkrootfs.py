@@ -609,6 +609,13 @@ def configure(root, ours, native_pkgs, debian=None):
       '// Debian\'s Architecture: all packages are any architecture\'s here (mkrootfs.py)\n'
       f'APT::Update::Post-Invoke-Success {{ "/{hook}"; }};\n'
       f'DPkg::Post-Invoke {{ "/{hook} --status"; }};\n')
+    w('etc/apt/apt.conf.d/85gex-all-foreign-hold',
+      '// all-foreign\'s holder of dpkg\'s locks, from before an update changes\n'
+      '// apt\'s lists (after apt-heal, 80gex-heal, which runs dpkg) until\n'
+      '// all-foreign has rewritten them: an install waits rather than plan on\n'
+      '// half-rewritten twins (all-foreign.sh)\n'
+      f'APT::Update::Pre-Invoke {{ "/{hook} --hold"; }};\n'
+      f'APT::Update::Post-Invoke {{ "/{hook} --release"; }};\n')
     w('etc/dpkg/dpkg.cfg.d/gex-all-foreign',
       '# an arm64 package\'s dependency on Debian\'s architecture-independent data\n'
       '# is met by it here (usr/lib/gex/all-foreign)\nforce-depends\n')
