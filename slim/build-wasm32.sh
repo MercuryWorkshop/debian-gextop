@@ -55,6 +55,16 @@ python3 -I "$HERE/gex-cursors/make-gex-cursors.py" "$O/tree"
 sh "$ROOT/debian/apt-hooks.sh" "$O/tree"
 # apt installs anything, whatever it costs ours (slim/apt-anyway.sh)
 sh "$HERE/apt-anyway.sh" "$O/tree"
+# gex's Vulkan driver (gex-vulkan, debian/cross/vk-provider.sh) in the
+# repository, not installed: Debian's arm64 mesa-vulkan-drivers (lavapipe,
+# a real package, which apt prefers to a Provides) is refused, so an arm64
+# program's dependency on it or on vulkan-icd is met by gex-vulkan:arm64,
+# as gex-gl stands in for Debian's GL (apt-anyway.sh)
+if ls "$@" | grep -q '^gex-vulkan_.*_arm64\.deb$'; then
+    printf '%s\n' "# gex-vulkan for arm64 stands in for it: Debian's is never installed" \
+        "# (slim/build-wasm32.sh)" 'Package: mesa-vulkan-drivers:arm64' 'Pin: release *' 'Pin-Priority: -1' \
+        > "$O/tree/etc/apt/preferences.d/gex-vulkan"
+fi
 # No repository URL of ours in the image: the host writes
 # /etc/apt/sources.list.d/gex.list (the overlay's is a commented example)
 rm -f "$O/tree/etc/apt/sources.list.d/gex.sources"
