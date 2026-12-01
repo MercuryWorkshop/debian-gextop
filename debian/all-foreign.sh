@@ -356,7 +356,10 @@ done
 # is the later (the code is ours as built; the library's interface is
 # the same), and apt's pin of the arm64 build (/etc/apt/preferences.d/
 # gex-twins) is to that version: an arm64 package that needs Debian's
-# newest gets it beside ours.
+# newest gets it beside ours. Not once the arm64 build is installed: then
+# both stay at its version (a kept root, Debian's next security update: ours
+# raised past the installed twin was a broken pair, every later install
+# stopped on "Breaks"); the twin no longer takes Debian's updates by itself.
 if [ -n "$anyway" ] && [ -z "$only_status" ] && [ -n "$debian" ]; then
     awk -v status="$S" -v ourlist="$ours" -v twins="$W/twins" -v bump="$W/twins.bump" -v idx="$W/twins.idx" '
     # the version order of dpkg (lib/dpkg/version.c)
@@ -409,6 +412,7 @@ if [ -n "$anyway" ] && [ -z "$only_status" ] && [ -n "$debian" ]; then
         }
         if (FILENAME == status) {
             if (a == "musl-linux-wasm32" && ma == "same" && st ~ / (installed|unpacked|half-configured)$/) { inst[n] = v; ours[n] = v }
+            else if (a == "arm64" && ma == "same" && st ~ / (installed|unpacked|half-configured)$/) twin[n] = v
         } else if (a == "musl-linux-wasm32") {
             if (ma == "same" && !(n in inst)) ours[n] = v
         } else if (a == "arm64") {
@@ -420,8 +424,13 @@ if [ -n "$anyway" ] && [ -z "$only_status" ] && [ -n "$debian" ]; then
         print "# version ours says (usr/lib/gex/all-foreign, apt-anyway)\n" > twins
         printf "" > bump; printf "" > idx
         for (n in ours) {
-            v = ours[n]
-            if ((n in deb) && vcmp(deb[n], v) > 0) { v = deb[n]; if (n in inst) print n, v > bump; print n, v > idx }
+            # an arm64 twin already installed holds the pair at its version:
+            # raising ours past it (Debian has moved on since; a kept root)
+            # left a broken pair that apt does not mend by itself
+            if (n in twin) v = twin[n]
+            else { v = ours[n]; if ((n in deb) && vcmp(deb[n], v) > 0) v = deb[n] }
+            if ((n in inst) && v != inst[n]) print n, v > bump
+            if (v != ours[n]) print n, v > idx
             printf "Package: %s:arm64\nPin: version %s\nPin-Priority: 1001\n\n", n, v > twins
         }
     }' "$S" $ours $debian
